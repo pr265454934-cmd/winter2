@@ -1,0 +1,466 @@
+name: Gerar APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Criar settings.gradle.kts
+        run: |
+          mkdir -p app/src/main/java/com/example/chatp2p
+          cat > settings.gradle.kts <<'FIM'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "ChatP2P"
+          include(":app")
+          FIM
+      - name: Criar build.gradle.kts
+        run: |
+          mkdir -p app/src/main/java/com/example/chatp2p
+          cat > build.gradle.kts <<'FIM'
+          plugins {
+              id("com.android.application") version "8.13.0" apply false
+              id("org.jetbrains.kotlin.android") version "2.2.20" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.2.20" apply false
+          }
+          FIM
+      - name: Criar gradle.properties
+        run: |
+          mkdir -p app/src/main/java/com/example/chatp2p
+          cat > gradle.properties <<'FIM'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          FIM
+      - name: Criar build.gradle.kts
+        run: |
+          mkdir -p app/src/main/java/com/example/chatp2p
+          cat > app/build.gradle.kts <<'FIM'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+          android {
+              namespace = "com.example.chatp2p"
+              compileSdk = 36
+              defaultConfig {
+                  applicationId = "com.example.chatp2p"
+                  minSdk = 24
+                  targetSdk = 36
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildFeatures { compose = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          kotlin { jvmToolchain(17) }
+          dependencies {
+              implementation("com.google.android.gms:play-services-nearby:19.5.1")
+              implementation(platform("androidx.compose:compose-bom:2025.09.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.activity:activity-compose:1.11.0")
+              implementation("androidx.core:core-ktx:1.17.0")
+          }
+          FIM
+      - name: Criar AndroidManifest.xml
+        run: |
+          mkdir -p app/src/main/java/com/example/chatp2p
+          cat > app/src/main/AndroidManifest.xml <<'FIM'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <!-- Wi-Fi (usado pela Nearby e para checar se o rádio está ligado) -->
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
+              <!-- Bluetooth até o Android 11 -->
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+
+              <!-- Android 12+ -->
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+              <!-- Android 13+ -->
+              <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+
+              <!-- No Android 12+, FINE só pode ser pedida junto com COARSE -->
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+              <application
+                  android:allowBackup="false"
+                  android:label="Winter 2"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          FIM
+      - name: Criar MainActivity.kt
+        run: |
+          mkdir -p app/src/main/java/com/example/chatp2p
+          cat > app/src/main/java/com/example/chatp2p/MainActivity.kt <<'FIM'
+          package com.example.chatp2p
+
+          import android.Manifest
+          import android.app.Application
+          import android.bluetooth.BluetoothManager
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.location.LocationManager
+          import android.net.wifi.WifiManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.Settings
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.enableEdgeToEdge
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.activity.viewModels
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.lazy.rememberLazyListState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.core.content.ContextCompat
+          import androidx.lifecycle.AndroidViewModel
+          import com.google.android.gms.nearby.Nearby
+          import com.google.android.gms.nearby.connection.*
+          import java.util.UUID
+
+          data class Mensagem(val texto: String, val enviada: Boolean)
+
+          enum class Estado { DESCONECTADO, PROCURANDO, CONECTADO }
+
+          /** Guarda a conexão e as mensagens; sobrevive à rotação da tela. */
+          class ChatViewModel(app: Application) : AndroidViewModel(app) {
+              private val client = Nearby.getConnectionsClient(app)
+              private val serviceId = "com.example.chatp2p.SERVICE"
+              private val handler = Handler(Looper.getMainLooper())
+              // ID aleatório: decide qual aparelho pede a conexão, evitando pedidos cruzados.
+              private val meuId = UUID.randomUUID().toString().take(8)
+
+              var apelido by mutableStateOf("")
+              var estado by mutableStateOf(Estado.DESCONECTADO)
+                  private set
+              var nomeRemoto by mutableStateOf("")
+                  private set
+              var aviso by mutableStateOf("")
+              val mensagens = mutableStateListOf<Mensagem>()
+
+              private var endpointId: String? = null
+              private var tentando = false
+              private val nomesPendentes = mutableMapOf<String, String>()
+
+              // Nome anunciado no formato "id|apelido"
+              private fun meuNome() = "$meuId|${apelido.trim()}"
+
+              fun procurar() {
+                  parar()
+                  mensagens.clear()
+                  aviso = ""
+                  estado = Estado.PROCURANDO
+
+                  val adv = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+                  client.startAdvertising(meuNome(), serviceId, conexao, adv)
+                      .addOnFailureListener { falhou("Não foi possível ficar visível: ${it.message}") }
+
+                  val disc = DiscoveryOptions.Builder().setStrategy(Strategy.P2P_POINT_TO_POINT).build()
+                  client.startDiscovery(serviceId, descoberta, disc)
+                      .addOnFailureListener { falhou("Não foi possível procurar: ${it.message}") }
+              }
+
+              fun parar() {
+                  handler.removeCallbacksAndMessages(null)
+                  client.stopAdvertising()
+                  client.stopDiscovery()
+                  client.stopAllEndpoints()
+                  endpointId = null
+                  tentando = false
+                  nomesPendentes.clear()
+                  estado = Estado.DESCONECTADO
+              }
+
+              private fun falhou(motivo: String) {
+                  parar()
+                  aviso = motivo
+              }
+
+              private fun pedirConexao(id: String) {
+                  if (estado != Estado.PROCURANDO || tentando) return
+                  tentando = true
+                  client.requestConnection(meuNome(), id, conexao)
+                      .addOnFailureListener {
+                          // O outro lado pode ter pedido primeiro; espera e tenta de novo.
+                          tentando = false
+                          handler.postDelayed({ pedirConexao(id) }, 4000)
+                      }
+              }
+
+              private val descoberta = object : EndpointDiscoveryCallback() {
+                  override fun onEndpointFound(id: String, info: DiscoveredEndpointInfo) {
+                      val idRemoto = info.endpointName.substringBefore("|")
+                      // O menor ID pede logo; o outro só pede se nada acontecer em 8 s.
+                      val espera = if (meuId < idRemoto) 0L else 8000L
+                      handler.postDelayed({ pedirConexao(id) }, espera)
+                  }
+
+                  override fun onEndpointLost(id: String) = Unit
+              }
+
+              private val conexao = object : ConnectionLifecycleCallback() {
+                  override fun onConnectionInitiated(id: String, info: ConnectionInfo) {
+                      if (estado != Estado.PROCURANDO) {
+                          client.rejectConnection(id)
+                          return
+                      }
+                      tentando = true
+                      nomesPendentes[id] = info.endpointName.substringAfter("|")
+                      // Aceitação automática: qualquer aparelho com o app é aceito.
+                      client.acceptConnection(id, payloads)
+                  }
+
+                  override fun onConnectionResult(id: String, result: ConnectionResolution) {
+                      if (result.status.isSuccess) {
+                          handler.removeCallbacksAndMessages(null)
+                          client.stopAdvertising()
+                          client.stopDiscovery()
+                          endpointId = id
+                          nomeRemoto = nomesPendentes[id] ?: "Desconhecido"
+                          estado = Estado.CONECTADO
+                      } else if (estado == Estado.PROCURANDO) {
+                          procurar() // reinicia a busca do zero
+                      }
+                  }
+
+                  override fun onDisconnected(id: String) {
+                      parar()
+                      aviso = "$nomeRemoto saiu da conversa."
+                  }
+              }
+
+              private val payloads = object : PayloadCallback() {
+                  override fun onPayloadReceived(id: String, payload: Payload) {
+                      val bytes = payload.asBytes() ?: return
+                      mensagens.add(Mensagem(bytes.toString(Charsets.UTF_8), enviada = false))
+                  }
+
+                  override fun onPayloadTransferUpdate(id: String, update: PayloadTransferUpdate) = Unit
+              }
+
+              fun enviar(texto: String) {
+                  val destino = endpointId ?: return
+                  client.sendPayload(destino, Payload.fromBytes(texto.toByteArray(Charsets.UTF_8)))
+                      .addOnSuccessListener { mensagens.add(Mensagem(texto, enviada = true)) }
+                      .addOnFailureListener { aviso = "Mensagem não enviada: ${it.message}" }
+              }
+
+              override fun onCleared() = parar()
+          }
+
+          class MainActivity : ComponentActivity() {
+              private val vm: ChatViewModel by viewModels()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  enableEdgeToEdge()
+                  setContent {
+                      MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF00695C))) {
+                          TelaChat(vm)
+                      }
+                  }
+              }
+          }
+
+          /** Permissões de execução conforme a versão do Android. */
+          private fun permissoes(): Array<String> = buildList {
+              add(Manifest.permission.ACCESS_FINE_LOCATION)
+              add(Manifest.permission.ACCESS_COARSE_LOCATION)
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                  add(Manifest.permission.BLUETOOTH_SCAN)
+                  add(Manifest.permission.BLUETOOTH_ADVERTISE)
+                  add(Manifest.permission.BLUETOOTH_CONNECT)
+              }
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  add(Manifest.permission.NEARBY_WIFI_DEVICES)
+              }
+          }.toTypedArray()
+
+          private fun temPermissoes(c: Context) = permissoes().all {
+              ContextCompat.checkSelfPermission(c, it) == PackageManager.PERMISSION_GRANTED
+          }
+
+          /** Retorna a tela de ajustes a abrir se algum rádio estiver desligado. */
+          private fun ajusteNecessario(c: Context): Pair<String, String>? {
+              val bt = c.getSystemService(BluetoothManager::class.java).adapter
+              val wifi = c.applicationContext.getSystemService(WifiManager::class.java)
+              val gps = c.getSystemService(LocationManager::class.java)
+              return when {
+                  bt?.isEnabled != true -> "Ligue o Bluetooth." to Settings.ACTION_BLUETOOTH_SETTINGS
+                  !wifi.isWifiEnabled -> "Ligue o Wi-Fi (não precisa de rede)." to Settings.ACTION_WIFI_SETTINGS
+                  Build.VERSION.SDK_INT in Build.VERSION_CODES.P..Build.VERSION_CODES.R && !gps.isLocationEnabled ->
+                      "Ligue a localização." to Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                  else -> null
+              }
+          }
+
+          @Composable
+          fun TelaChat(vm: ChatViewModel) {
+              val context = LocalContext.current
+              var texto by remember { mutableStateOf("") }
+              val lista = rememberLazyListState()
+              val pedir = rememberLauncherForActivityResult(
+                  ActivityResultContracts.RequestMultiplePermissions()
+              ) {
+                  vm.aviso = if (temPermissoes(context)) ""
+                  else "Permita localização precisa e dispositivos próximos nos ajustes do app."
+              }
+
+              // Pede as permissões ao abrir o app
+              LaunchedEffect(Unit) { if (!temPermissoes(context)) pedir.launch(permissoes()) }
+              LaunchedEffect(vm.mensagens.size) {
+                  if (vm.mensagens.isNotEmpty()) lista.animateScrollToItem(vm.mensagens.lastIndex)
+              }
+
+              val (status, cor) = when (vm.estado) {
+                  Estado.DESCONECTADO -> "Desconectado" to Color(0xFFD32F2F)
+                  Estado.PROCURANDO -> "Procurando..." to Color(0xFFF9A825)
+                  Estado.CONECTADO -> "Conectado com ${vm.nomeRemoto}" to Color(0xFF2E7D32)
+              }
+              val conectado = vm.estado == Estado.CONECTADO
+
+              Column(
+                  Modifier.fillMaxSize().background(Color(0xFFECE5DD)).safeDrawingPadding()
+              ) {
+                  Column(Modifier.fillMaxWidth().background(Color.White).padding(12.dp)) {
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          Box(Modifier.size(12.dp).background(cor, CircleShape))
+                          Spacer(Modifier.width(8.dp))
+                          Text(status, fontSize = 18.sp)
+                      }
+                      OutlinedTextField(
+                          value = vm.apelido,
+                          onValueChange = { vm.apelido = it.take(20) },
+                          label = { Text("Seu apelido") },
+                          singleLine = true,
+                          enabled = vm.estado == Estado.DESCONECTADO,
+                          modifier = Modifier.fillMaxWidth()
+                      )
+                      Spacer(Modifier.height(8.dp))
+                      Button(
+                          onClick = {
+                              val ajuste = ajusteNecessario(context)
+                              when {
+                                  vm.estado != Estado.DESCONECTADO -> vm.parar()
+                                  !temPermissoes(context) -> pedir.launch(permissoes())
+                                  ajuste != null -> {
+                                      vm.aviso = ajuste.first
+                                      context.startActivity(Intent(ajuste.second))
+                                  }
+                                  else -> vm.procurar()
+                              }
+                          },
+                          enabled = vm.apelido.isNotBlank() || vm.estado != Estado.DESCONECTADO,
+                          modifier = Modifier.fillMaxWidth()
+                      ) {
+                          Text(
+                              when (vm.estado) {
+                                  Estado.DESCONECTADO -> "Procurar / Ficar Visível"
+                                  Estado.PROCURANDO -> "Parar busca"
+                                  Estado.CONECTADO -> "Desconectar"
+                              }
+                          )
+                      }
+                      if (vm.aviso.isNotEmpty()) Text(vm.aviso, color = Color(0xFFB71C1C))
+                  }
+
+                  LazyColumn(
+                      state = lista,
+                      modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp),
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
+                      contentPadding = PaddingValues(vertical = 8.dp)
+                  ) {
+                      items(vm.mensagens) { Balao(it) }
+                  }
+
+                  Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                      OutlinedTextField(
+                          value = texto,
+                          onValueChange = { texto = it.take(1000) },
+                          placeholder = { Text("Mensagem") },
+                          enabled = conectado,
+                          maxLines = 4,
+                          modifier = Modifier.weight(1f)
+                      )
+                      Spacer(Modifier.width(8.dp))
+                      Button(
+                          onClick = { vm.enviar(texto.trim()); texto = "" },
+                          enabled = conectado && texto.isNotBlank()
+                      ) { Text("Enviar") }
+                  }
+              }
+          }
+
+          @Composable
+          fun Balao(m: Mensagem) {
+              Box(
+                  Modifier.fillMaxWidth(),
+                  contentAlignment = if (m.enviada) Alignment.CenterEnd else Alignment.CenterStart
+              ) {
+                  Text(
+                      m.texto,
+                      color = Color.Black,
+                      modifier = Modifier
+                          .widthIn(max = 280.dp)
+                          .background(
+                              if (m.enviada) Color(0xFFDCF8C6) else Color.White,
+                              RoundedCornerShape(
+                                  topStart = 14.dp, topEnd = 14.dp,
+                                  bottomStart = if (m.enviada) 14.dp else 2.dp,
+                                  bottomEnd = if (m.enviada) 2.dp else 14.dp
+                              )
+                          )
+                          .padding(horizontal = 12.dp, vertical = 8.dp)
+                  )
+              }
+          }
+          FIM
+      - name: Compilar
+        run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatP2P-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
